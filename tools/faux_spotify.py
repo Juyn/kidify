@@ -1,4 +1,4 @@
-"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port] [retard]
+"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port] [retard] [strict]
 
 Lancer ensuite la version debug avec : adb shell am start -n fr.monposte/.MainActivity --es fake http://10.0.2.2:8099
 Les séries, livres et playlists sont inventés. Les commandes reçues sont écrites dans la console.
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
+STRICT = "strict" in sys.argv  # refuse le livre b2 comme contexte
 LAG = float(sys.argv[2]) if len(sys.argv) > 2 else 0  # secondes de retard sur les commandes de lecture
 IMG = f"http://10.0.2.2:{PORT}/img/"
 PHONE = {"id": "phone", "name": "sdk_gphone_x86_64", "type": "Smartphone", "is_active": False, "is_restricted": False}
@@ -91,9 +92,15 @@ class H(BaseHTTPRequestHandler):
             return self.out({"is_playing": state["playing"], "progress_ms": state["pos"], "item": state["item"], "device": d, "context": {"uri": state["context"]}})
         if p == ["me", "player"]: move(device=json.loads(body)["device_ids"][0]); return self.out()
         if p[-1] == "pause": move(playing=False); return self.out()
-        if p[-1] in ("next", "previous"): move(pos=0); return self.out()
+        if p[-1] in ("next", "previous"):
+            i = (state["item"] or {}).get("id", "")
+            if "c" in i:  # chapitre suivant ou précédent
+                n = min(12, max(1, int(i.split("c")[1]) + (1 if p[-1] == "next" else -1))); state["item"] = chapter(i[:2], n) | {"audiobook": {"name": BOOKS[i[:2]]}}
+            move(pos=0); return self.out()
         if p[-1] == "play":
-            b = json.loads(body or "{}"); c = b.get("context_uri"); e = b.get("offset", {}).get("uri") or (b.get("uris") or [None])[0]
+            b = json.loads(body or "{}")
+            if STRICT and "b2" in str(b.get("context_uri")): return self.out({"error": {"status": 400, "message": "Unsupported context uri"}}, 400)
+            c = b.get("context_uri"); e = b.get("offset", {}).get("uri") or (b.get("uris") or [None])[0]
             if not c and not e: move(playing=True); return self.out()
             i = (e or c).split(":")[-1]
             if "e" in i: it = episode(*i.split("e")[:1], int(i.split("e")[1])) | {"show": {"name": SHOWS[i[:2]]}}

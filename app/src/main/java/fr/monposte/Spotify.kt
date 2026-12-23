@@ -222,12 +222,12 @@ class Spotify(private val store: Store) {
         )
     }
 
-    suspend fun play(device: String, context: String?, uri: String?, positionMs: Long) {
+    suspend fun play(device: String, context: String?, uri: String?, positionMs: Long, queue: List<String> = emptyList()) {
         val body = buildJsonObject {
             if (context != null) {
                 put("context_uri", context)
                 if (uri != null) putJsonObject("offset") { put("uri", uri) }
-            } else if (uri != null) putJsonArray("uris") { add(uri) }
+            } else putJsonArray("uris") { queue.forEach { add(it) } }
             if (positionMs > 0) put("position_ms", positionMs)
         }
         call("PUT", "/me/player/play?device_id=${Uri.encode(device)}", body)

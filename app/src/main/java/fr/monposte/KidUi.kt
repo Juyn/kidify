@@ -347,7 +347,7 @@ private fun OutRow(i: I, title: String, sub: String, on: Boolean, onClick: () ->
 fun NightScreen(nav: Nav) = Box(Modifier.fillMaxSize().background(C.Night)) {
     Canvas(Modifier.fillMaxSize()) {
         val k = size.width / 390f; val h = size.height / k
-        listOf(50 to 80, 110 to 150, 330 to 90, 350 to 220, 70 to 260, 250 to 60, 300 to 330, 30 to 360).forEach { (x, y) -> drawCircle(C.White, 2.2f * k, Offset(x * k, y * k)) }
+        listOf(50 to 80, 110 to 150, 330 to 90, 350 to 220, 70 to 260, 250 to 60, 300 to 330).forEach { (x, y) -> drawCircle(C.White, 2.2f * k, Offset(x * k, y * k)) }
         drawCircle(Color(0xFFF6E3A8), 84 * k, Offset(195 * k, 222 * k))
         listOf(Triple(168, 196, 13), Triple(222, 246, 19), Triple(224, 184, 8)).forEach { (x, y, r) -> drawCircle(Color(0xFFE3CB85), r * k, Offset(x * k, y * k)) }
         fun wave(y: Float, c: Color) = drawPath(Path().apply { moveTo(0f, y * k); quadraticTo(100 * k, (y - 40) * k, 200 * k, (y - 10) * k); quadraticTo(290 * k, (y + 18) * k, 390 * k, (y - 24) * k); lineTo(size.width, size.height); lineTo(0f, size.height); close() }, c)

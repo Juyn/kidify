@@ -67,6 +67,8 @@ class Engine(private val app: App) {
     private var episodesAt = 0L
     /** Appareil choisi dans l'app, tant qu'elle tourne. */
     private var chosenDevice = ""
+    /** Chapitres du livre lancé depuis l'app. */
+    private var chapterUris: List<String> = emptyList()
 
     fun now(): LocalDateTime = LocalDateTime.now()
     fun today(): LocalDate = LocalDate.now()
@@ -159,16 +161,21 @@ class Engine(private val app: App) {
         if (bookPlaying && gap in 1..60_000) store.update { it.copy(meter = it.meter.plus(gap)) }
     }
 
+    /** Spotify nomme un livre tantôt « audiobook », tantôt « show » : seul l'identifiant est sûr. */
     private fun isBook(p: Playback): Boolean {
-        val books = store.data.items.filter { it.kind == Kind.BOOK }
-        return books.any { it.uri == p.contextUri || (store.data.last?.itemId == it.id && store.data.last?.episodeUri == p.itemUri) }
+        val d = store.data
+        return p.itemUri in chapterUris || d.items.any {
+            it.kind == Kind.BOOK && (it.isContextOf(p) || (d.last?.itemId == it.id && d.last.episodeUri == p.itemUri))
+        }
     }
+
+    private fun Item.isContextOf(p: Playback) = p.contextUri.substringAfterLast(':') == id
 
     private fun remember(p: Playback) {
         if (!p.playing) return
         val d = store.data
-        val item = d.items.firstOrNull { it.uri == p.contextUri }
-            ?: d.items.firstOrNull { it.id == d.last?.itemId && d.last.episodeUri == p.itemUri } ?: return
+        val item = d.items.firstOrNull { it.isContextOf(p) }
+            ?: d.items.firstOrNull { it.id == d.last?.itemId && (d.last.episodeUri == p.itemUri || p.itemUri in chapterUris) } ?: return
         val single = item.kind == Kind.SHOW || item.kind == Kind.BOOK
         val next = LastPlay(item.id, if (single) p.itemUri else "",
             if (item.kind == Kind.SHOW) p.title else item.title,
@@ -274,7 +281,8 @@ class Engine(private val app: App) {
                 val c = all.firstOrNull { !it.done } ?: all.firstOrNull() ?: throw SpotifyError(0, "EMPTY", "Livre sans chapitre lisible.")
                 store.setItem(item.id) { it.copy(chapter = all.indexOf(c) + 1, chapters = all.size) }
                 setLast(item, c.uri, item.title, c.title)
-                launchOn(item.uri, c.uri, if (c.done) 0 else c.resumeMs)
+                chapterUris = all.map { it.uri }
+                launchOn(item.uri, c.uri, if (c.done) 0 else c.resumeMs, chapterUris.dropWhile { it != c.uri })
             }
             Kind.SHOW -> {
                 val e = episodes[item.id].orEmpty().let { l -> l.firstOrNull { it.uri == episodeUri } }
@@ -288,12 +296,12 @@ class Engine(private val app: App) {
     private fun setLast(i: Item, uri: String, title: String, sub: String, image: String? = null) =
         store.update { it.copy(last = LastPlay(i.id, uri, title, sub, image ?: i.image)) }
 
-    private suspend fun launchOn(context: String, uri: String?, position: Long) {
+    private suspend fun launchOn(context: String, uri: String?, position: Long, queue: List<String> = listOfNotNull(uri)) {
         val device = target()
         try { spotify.play(device, context, uri, position) } catch (e: SpotifyError) {
             // La documentation ne promet que albums, artistes et playlists comme contexte.
             if (uri == null || e.code !in listOf(400, 403, 404) || e.reason == "PREMIUM_REQUIRED") throw e
-            spotify.play(device, null, uri, position)
+            spotify.play(device, null, null, position, queue)
         }
     }
 
