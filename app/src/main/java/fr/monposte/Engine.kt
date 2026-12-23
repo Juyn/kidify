@@ -2,8 +2,10 @@ package fr.monposte
 
 import android.app.*
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -38,6 +40,8 @@ class App : Application() {
 
 val Context.engine get() = (applicationContext as App).engine
 
+private const val SPOTIFY = "com.spotify.music"
+
 /** Lecture, horaires et compteur. Tout passe par ici, écran allumé ou non. */
 class Engine(private val app: App) {
     val store = Store(app)
@@ -60,7 +64,7 @@ class Engine(private val app: App) {
     var lastError by mutableStateOf(""); private set
     var episodes by mutableStateOf<Map<String, List<Episode>>>(emptyMap()); private set
     var uiVisible = false
-        set(v) { field = v; if (v) startPolling() }
+        set(v) { field = v; if (v) { startPolling(); linkSpotify() } else if (!GuardService.running) unlinkSpotify() }
 
     private var poller: Job? = null
     private var lastTick = 0L
@@ -116,7 +120,7 @@ class Engine(private val app: App) {
         return try {
             if (spotify.playback()?.playing == true) { spotify.pause(); delay(1500) }
             playback = spotify.playback()
-            playback?.playing != true
+            (playback?.playing != true).also { if (it) unlinkSpotify() }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { note(e); false }
     }
 
@@ -297,8 +301,15 @@ class Engine(private val app: App) {
         store.update { it.copy(last = LastPlay(i.id, uri, title, sub, image ?: i.image)) }
 
     private suspend fun launchOn(context: String, uri: String?, position: Long, queue: List<String> = listOfNotNull(uri)) {
-        val device = target()
-        try { spotify.play(device, context, uri, position) } catch (e: SpotifyError) {
+        var device = target()
+        try {
+            try { spotify.play(device, context, uri, position) } catch (e: SpotifyError) {
+                // Spotify a pu s'arrêter alors que son serveur l'annonce encore.
+                if (e.code != 404 || spotify.devices().any { it.id == device }) throw e
+                device = wakePhone()
+                spotify.play(device, context, uri, position)
+            }
+        } catch (e: SpotifyError) {
             // La documentation ne promet que albums, artistes et playlists comme contexte.
             if (uri == null || e.code !in listOf(400, 403, 404) || e.reason == "PREMIUM_REQUIRED") throw e
             spotify.play(device, null, null, position, queue)
@@ -318,14 +329,54 @@ class Engine(private val app: App) {
         return phone(list)?.id ?: wakePhone()
     }
 
-    /** Spotify n'apparaît comme appareil qu'une fois lancé : on l'ouvre, puis on revient dans l'app. */
+    // --- Réveil de Spotify ---
+
+    private val links = mutableListOf<ServiceConnection>()
+    /** Comment Spotify s'est réveillé la dernière fois, pour le parent. */
+    var lastWake by mutableStateOf(""); private set
+
+    /**
+     * Se relie aux services de l'appli Spotify : Android la démarre alors en arrière-plan, sans l'afficher.
+     * C'est la liaison qu'utilise le SDK App Remote de Spotify, puis celle des lecteurs de voiture.
+     */
+    fun linkSpotify() {
+        if (links.isNotEmpty() || store.data.tokens == null || !allowed()) return
+        for (action in listOf("com.spotify.mobile.appprotocol.action.BIND_PROTOCOL_SERVICE", "android.media.browse.MediaBrowserService")) {
+            val link = object : ServiceConnection {
+                override fun onServiceConnected(n: ComponentName, b: IBinder) {}
+                override fun onServiceDisconnected(n: ComponentName) {}
+                override fun onBindingDied(n: ComponentName) = unlinkSpotify()
+            }
+            val ok = try {
+                app.bindService(Intent(action).setPackage(SPOTIFY), link, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+            } catch (e: SecurityException) { false }
+            if (ok) links += link else runCatching { app.unbindService(link) }
+        }
+    }
+
+    fun unlinkSpotify() {
+        links.forEach { runCatching { app.unbindService(it) } }
+        links.clear()
+    }
+
+    private suspend fun waitPhone(tries: Int): Device? {
+        repeat(tries) { phone(spotify.devices())?.let { d -> return d }; delay(700) }
+        return null
+    }
+
     private suspend fun wakePhone(): String {
-        val open = app.packageManager.getLaunchIntentForPackage("com.spotify.music")
+        val open = app.packageManager.getLaunchIntentForPackage(SPOTIFY)
             ?: throw SpotifyError(0, "NO_SPOTIFY", "L'appli Spotify n'est pas installée sur ce téléphone.")
+        val t = SystemClock.elapsedRealtime()
+        fun took() = "en ${(SystemClock.elapsedRealtime() - t + 500) / 1000} s"
+        // Une liaison déjà en place peut viser un Spotify figé : on la refait.
+        unlinkSpotify(); linkSpotify()
+        waitPhone(12)?.let { lastWake = "sans l'ouvrir, ${took()}"; return it.id }
+        // Dernier recours : ouvrir Spotify, puis revenir ici.
         app.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        var found: Device? = null
-        for (i in 1..8) { delay(1000); found = phone(spotify.devices()); if (found != null) break }
+        val found = waitPhone(10)
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        lastWake = if (found != null) "il a fallu l'ouvrir, ${took()}" else "sans réponse"
         return found?.id ?: throw SpotifyError(0, "NO_DEVICE", "Spotify ne répond pas sur ce téléphone. Est-il connecté au compte de l'enfant ?")
     }
 
@@ -350,14 +401,13 @@ class Engine(private val app: App) {
      * que l'API Web ne donne pas tant qu'ils ne jouent pas. Rend faux si ce téléphone n'en a pas.
      */
     fun openOutputs(activity: Activity): Boolean {
-        val spotify = "com.spotify.music"
-        val dialog = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").setPackage("com.android.systemui").putExtra("package_name", spotify)
+        val dialog = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").setPackage("com.android.systemui").putExtra("package_name", SPOTIFY)
         if (app.packageManager.queryBroadcastReceivers(dialog, 0).isNotEmpty()) { activity.sendBroadcast(dialog); return true }
-        val panel = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").putExtra("com.android.settings.panel.extra.PACKAGE_NAME", spotify)
+        val panel = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").putExtra("com.android.settings.panel.extra.PACKAGE_NAME", SPOTIFY)
         return runCatching { activity.startActivity(panel) }.isSuccess
     }
 
-    fun openSpotify(activity: Activity) { app.packageManager.getLaunchIntentForPackage("com.spotify.music")?.let { activity.startActivity(it) } }
+    fun openSpotify(activity: Activity) { app.packageManager.getLaunchIntentForPackage(SPOTIFY)?.let { activity.startActivity(it) } }
 
     fun openBluetooth(activity: Activity) = activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
 
@@ -454,6 +504,7 @@ class GuardService : Service() {
     override fun onDestroy() {
         running = false
         job?.cancel()
+        if (!engine.uiVisible) engine.unlinkSpotify()
         getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(onAudio)
         super.onDestroy()
     }

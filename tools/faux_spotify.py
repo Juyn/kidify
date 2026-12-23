@@ -1,4 +1,4 @@
-"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port] [retard] [strict]
+"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port] [retard] [strict] [dort]
 
 Lancer ensuite la version debug avec : adb shell am start -n fr.monposte/.MainActivity --es fake http://10.0.2.2:8099
 Les séries, livres et playlists sont inventés. Les commandes reçues sont écrites dans la console.
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
+awake = "dort" not in sys.argv  # « dort » : le téléphone n'apparaît qu'après un appel à /wake
 STRICT = "strict" in sys.argv  # refuse le livre b2 comme contexte
 LAG = float(sys.argv[2]) if len(sys.argv) > 2 else 0  # secondes de retard sur les commandes de lecture
 IMG = f"http://10.0.2.2:{PORT}/img/"
@@ -72,6 +73,7 @@ class H(BaseHTTPRequestHandler):
         if p[0] == "img": return self.out(png(p[1]), kind="image/png")
         if p[0] == "authorize":
             self.send_response(302); self.send_header("Location", f"{q['redirect_uri']}?code=abc&state={q['state']}"); self.end_headers(); return
+        if p[0] == "wake": globals().update(awake=True); print("WAKE", u.query, flush=True); return self.out({})
         if p[0] == "state": return self.out({k: v for k, v in state.items()})
         if p[0] == "elsewhere": move(playing=True); return self.out({})  # quelqu'un relance depuis une enceinte
         if p[0] == "api": return self.out({"access_token": "t", "refresh_token": "r", "expires_in": 3600})
@@ -85,7 +87,7 @@ class H(BaseHTTPRequestHandler):
         if p[0] == "audiobooks" and len(p) == 3: return self.out({"items": [chapter(p[1], n) for n in range(1, 13)], "next": None})
         for t, src in (("shows", SHOWS), ("audiobooks", BOOKS), ("playlists", LISTS), ("artists", ARTISTS)):
             if p[0] == t and p[1] in src: return self.out(thing(t[:-1], p[1], src[p[1]]))
-        if p == ["me", "player", "devices"]: return self.out({"devices": [d | {"is_active": d["id"] == state["device"]} for d in (PHONE, SPEAKER)]})
+        if p == ["me", "player", "devices"]: return self.out({"devices": [d | {"is_active": d["id"] == state["device"]} for d in (PHONE, SPEAKER) if awake or d is SPEAKER]})
         if p == ["me", "player"] and self.command == "GET":
             if not state["item"]: return self.out()
             move(); d = next((x for x in (PHONE, SPEAKER) if x["id"] == state["device"]), PHONE)

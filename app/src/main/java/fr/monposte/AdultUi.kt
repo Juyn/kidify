@@ -371,7 +371,8 @@ private fun Account(nav: Nav, a: Activity) {
     Top(nav, "Compte Spotify")
     Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
         if (d.tokens != null) {
-            Card { T("Connecté", 15, C.Grey); T(d.account, 20, bold = true); T("Vérifiez que l’appli Spotify du téléphone utilise le même compte.", 16, C.Grey) }
+            Card { T("Connecté", 15, C.Grey); T(d.account, 20, bold = true); T("Vérifiez que l’appli Spotify du téléphone utilise le même compte.", 16, C.Grey)
+                if (e.lastWake.isNotEmpty()) T("Dernier réveil de Spotify : ${e.lastWake}", 16, C.Grey) }
             Btn("Déconnecter", Modifier.fillMaxWidth(), C.White, C.Ink) { e.spotify.logout() }
         } else {
             T("Identifiant de l’app (Client ID)", bold = true)
