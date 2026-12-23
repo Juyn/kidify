@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Mon Poste</string>
+    <color name="ink">#17233F</color>
+    <color name="sky">#BFE2F2</color>
+</resources>
