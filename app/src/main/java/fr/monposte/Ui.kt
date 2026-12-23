@@ -168,7 +168,7 @@ fun Root(nav: Nav, activity: Activity) {
     val s = nav.top
     Box(Modifier.fillMaxSize().background(C.Paper)) {
         when (s) {
-            S.Setup -> SetupScreen(nav)
+            S.Setup -> SetupScreen(nav, activity)
             is S.Pin -> PinScreen(nav, s.then, activity)
             is S.Adult -> AdultScreen(nav, s, activity)
             else -> if (allowed) KidScreen(nav, s, activity) else NightScreen(nav)

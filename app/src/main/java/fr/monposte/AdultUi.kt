@@ -127,8 +127,20 @@ private fun NewPin(title: String, sub: String, onDone: (String) -> Unit) {
 }
 
 @Composable
-fun SetupScreen(nav: Nav) = Column(Modifier.fillMaxSize().background(C.White).statusBarsPadding().navigationBarsPadding().padding(32.dp, 48.dp, 32.dp, 24.dp).verticalScroll(rememberScrollState())) {
-    NewPin("Choisissez un code parent", "Il protège les réglages et l’écoute en dehors des horaires.") { nav.e.store.setPin(it); nav.reset(S.Home, S.Board, S.Account) }
+fun SetupScreen(nav: Nav, a: Activity) {
+    val st = nav.e.store
+    var offer by remember { mutableStateOf(false) }
+    val done = { nav.reset(S.Home, S.Board, S.Account) }
+    Column(Modifier.fillMaxSize().background(C.White).statusBarsPadding().navigationBarsPadding().padding(32.dp, 48.dp, 32.dp, 24.dp).verticalScroll(rememberScrollState())) {
+        if (!offer) NewPin("Choisissez un code parent", "Il protège les réglages et l’écoute en dehors des horaires.") { st.setPin(it); if (canBio(a)) offer = true else done() }
+        else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Ic(I.Finger, 64.dp, C.Blue)
+            T("Ouvrir aussi avec l’empreinte ou le visage ?", 32, display = true)
+            T("Toute empreinte enregistrée sur ce téléphone ouvrira le coin des parents, même celle de votre enfant.", color = C.Grey)
+            Btn("Activer", Modifier.fillMaxWidth()) { askBio(a) { st.update { it.copy(biometric = true) }; done() } }
+            Btn("Garder le code seul", Modifier.fillMaxWidth(), C.Paper, C.Ink) { done() }
+        }
+    }
 }
 
 // --- Tableau de bord ---
@@ -166,8 +178,8 @@ private fun Board(nav: Nav, a: Activity) {
         Card {
             val p = e.playback
             if (p != null) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { T((if (p.playing) "En cours, " else "En pause, ") + p.deviceName, 15, C.Grey, lines = 1); T(p.title, 18, bold = true, lines = 2) }
-                Btn(if (p.playing) "Couper" else "Reprendre", bg = C.Coral, radius = 14.dp, height = 48.dp, size = 16) { e.toggle() }
+                Column(Modifier.weight(1f)) { T((if (e.playing) "En cours, " else "En pause, ") + p.deviceName, 15, C.Grey, lines = 1); T(p.title, 18, bold = true, lines = 2) }
+                Btn(if (e.playing) "Couper" else "Reprendre", bg = C.Coral, radius = 14.dp, height = 48.dp, size = 16) { e.toggle() }
             } else T("Rien en cours", color = C.Grey)
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
             val cut = e.nextCut()

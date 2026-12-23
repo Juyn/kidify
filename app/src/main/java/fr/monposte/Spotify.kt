@@ -21,7 +21,7 @@ data class Device(val id: String, val name: String, val type: String, val active
 data class Playback(
     val playing: Boolean, val title: String, val sub: String, val image: String,
     val itemUri: String, val contextUri: String, val progressMs: Long, val durationMs: Long,
-    val deviceId: String, val deviceName: String, val at: Long,
+    val deviceId: String, val deviceName: String, val onPhone: Boolean, val at: Long,
 ) {
     fun position(now: Long) = (if (playing) progressMs + (now - at) else progressMs).coerceIn(0, durationMs.coerceAtLeast(0))
 }
@@ -218,7 +218,7 @@ class Spotify(private val store: Store) {
             sub = i["artists"].arr().joinToString { it.str("name") }.ifEmpty { parent.str("name") },
             image = i.image().ifEmpty { parent.image() }, itemUri = i.str("uri"), contextUri = o["context"].obj().str("uri"),
             progressMs = o.long("progress_ms"), durationMs = i.long("duration_ms"),
-            deviceId = dev.str("id"), deviceName = dev.str("name"), at = asked,
+            deviceId = dev.str("id"), deviceName = dev.str("name"), onPhone = dev.str("type") in listOf("Smartphone", "Tablet"), at = asked,
         )
     }
 

@@ -63,7 +63,7 @@ private fun Mini(nav: Nav) {
             .clickable { nav.go(S.Player) }.padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Cover(p.image, 54.dp)
             Column(Modifier.weight(1f)) { T(p.title, color = C.White, bold = true, lines = 1); T(p.sub, 15, Color(0xFFC6D0E6), lines = 1) }
-            RoundBtn(if (p.playing) I.Pause else I.Play, if (p.playing) "Pause" else "Lecture", 52.dp, C.Sun) { nav.e.toggle() }
+            RoundBtn(if (nav.e.playing) I.Pause else I.Play, if (nav.e.playing) "Pause" else "Lecture", 52.dp, C.Sun) { nav.e.toggle() }
         }
     }
 }
@@ -87,7 +87,7 @@ private fun Home(nav: Nav) {
                     Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                     Cover(l.image, 84.dp)
                     Column(Modifier.weight(1f)) { T("Continuer", 16, C.Grey); T(l.title, 21, display = true, lines = 2); T(l.sub, 16, C.Grey, lines = 1) }
-                    val playing = e.playback?.playing == true
+                    val playing = e.playing
                     RoundBtn(if (playing) I.Pause else I.Play, if (playing) "Pause" else "Lecture", 58.dp, C.Coral, C.White) { e.toggle() }
                 }
             }
@@ -98,11 +98,11 @@ private fun Home(nav: Nav) {
                 if (n > 0) Box(Modifier.defaultMinSize(36.dp, 36.dp).clip(CircleShape).background(C.White).padding(horizontal = 8.dp), Alignment.Center) { T("$n", 19, bold = true) }
                 Ic(I.Right, 24.dp, C.White)
             }
-            Row(Modifier.height(264.dp), Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.height(300.dp), Arrangement.spacedBy(14.dp)) {
                 Tile("Histoires", C.Sun, C.Ink, items(e, Shelf.STORY).firstOrNull()?.image, 128.dp, Modifier.weight(1f).fillMaxHeight()) { nav.go(S.Stories) }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
-                    Tile("Livres\naudio", C.Blue, C.White, items(e, Shelf.BOOK).firstOrNull()?.image, 74.dp, Modifier.weight(1f).fillMaxWidth()) { nav.go(S.Books) }
-                    Tile("Musique", C.Ink, C.White, items(e, Shelf.PLAYLIST, Shelf.ARTIST).firstOrNull()?.image, 74.dp, Modifier.weight(1f).fillMaxWidth()) { nav.go(S.Music) }
+                    Tile("Livres\naudio", C.Blue, C.White, items(e, Shelf.BOOK).firstOrNull()?.image, 60.dp, Modifier.weight(1f).fillMaxWidth()) { nav.go(S.Books) }
+                    Tile("Musique", C.Ink, C.White, items(e, Shelf.PLAYLIST, Shelf.ARTIST).firstOrNull()?.image, 60.dp, Modifier.weight(1f).fillMaxWidth()) { nav.go(S.Music) }
                 }
             }
             Row(Modifier.align(Alignment.CenterHorizontally).height(48.dp).clip(CircleShape).clickable { nav.go(S.Pin(S.Board)) }.padding(horizontal = 18.dp),
@@ -282,11 +282,11 @@ private fun Player(nav: Nav) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     // Pendant le lancement, Spotify annonce encore l'ancien titre.
-    val fromLast = l != null && (p == null || e.busy)
+    val fromLast = l != null && (p == null || e.launching)
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(20.dp, 16.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             RoundBtn(I.Back, "Retour") { nav.back() }
-            val here = p == null || p.deviceName.isEmpty() || p.deviceName.contains(android.os.Build.MODEL, true)
+            val here = p == null || p.deviceName.isEmpty() || p.onPhone
             Row(Modifier.widthIn(max = 240.dp).height(52.dp).clip(CircleShape).background(C.White).clickable { nav.go(S.Output) }.padding(horizontal = 18.dp),
                 Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 val bt = if (here) e.bluetoothName() else null
@@ -301,14 +301,14 @@ private fun Player(nav: Nav) {
             T(if (fromLast) l!!.title else p?.title ?: "Rien à écouter", 30, display = true, lines = 2)
             T(if (fromLast) l!!.sub else p?.sub.orEmpty(), 19, C.Grey, lines = 1)
         }
-        val pos = if (e.busy) 0 else p?.position(now) ?: 0; val dur = p?.durationMs ?: 0
+        val pos = if (e.launching) 0 else p?.position(now) ?: 0; val dur = p?.durationMs ?: 0
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), Arrangement.spacedBy(8.dp)) {
             Bar(if (dur > 0) pos / dur.toFloat() else 0f, C.Coral, 14.dp)
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { T(if (e.busy) "Un instant…" else hm(pos), 16, C.Grey); if (dur > 0 && !e.busy) T("encore ${hm(dur - pos)}", 16, C.Grey) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { T(if (e.launching) "Un instant…" else hm(pos), 16, C.Grey); if (dur > 0 && !e.launching) T("encore ${hm(dur - pos)}", 16, C.Grey) }
         }
         Row(Modifier, Arrangement.spacedBy(26.dp), Alignment.CenterVertically) {
             RoundBtn(I.Prev, "Précédent", 72.dp) { e.skip(false) }
-            val playing = p?.playing == true
+            val playing = e.playing
             RoundBtn(if (playing) I.Pause else I.Play, if (playing) "Pause" else "Lecture", 108.dp, C.Coral, C.White) { e.toggle() }
             RoundBtn(I.Next, "Suivant", 72.dp) { e.skip(true) }
         }
@@ -323,12 +323,13 @@ private fun Output(nav: Nav, a: Activity) {
     var bt by remember { mutableStateOf(e.bluetoothName()) }
     LaunchedEffect(Unit) { while (true) { runCatching { e.spotify.devices() }.onSuccess { list = it }; bt = e.bluetoothName(); delay(5000) } }
     val phone = e.phone(list.orEmpty())
-    val away = e.playback?.deviceId?.takeIf { id -> id.isNotEmpty() && id != phone?.id && list.orEmpty().any { it.id == id } }
+    val away = (e.picked ?: e.playback?.deviceId)?.takeIf { id -> id.isNotEmpty() && id != phone?.id && list.orEmpty().any { it.id == id } }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(20.dp, 16.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { RoundBtn(I.Back, "Retour") { nav.back() }; T("Où veux-tu écouter ?", 27, display = true) }
         OutRow(if (bt != null) I.Head else I.Phone, bt ?: "Ce téléphone", if (bt != null) "Bluetooth" else "Haut-parleur", away == null) { e.choose(null) }
         list.orEmpty().filter { it.id != phone?.id }.forEach { d -> OutRow(I.Speaker, d.name, "Spotify Connect", away == d.id) { e.choose(d) } }
         if (list == null) T("Je cherche les enceintes…", 16, C.Grey)
+        OutRow(I.Speaker, "Autres enceintes", "Google Cast et appareils proches", false) { if (!e.openOutputs(a)) e.openSpotify(a) }
         OutRow(I.Plus, "Casque ou enceinte Bluetooth", "Choisir ou changer", false) { e.openBluetooth(a) }
     }
 }

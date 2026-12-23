@@ -1,7 +1,6 @@
 package fr.monposte
 
 import android.app.*
-import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,7 +8,6 @@ import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
-import android.media.MediaRouter2
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -47,7 +45,16 @@ class Engine(private val app: App) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     var playback by mutableStateOf<Playback?>(null); private set
-    var busy by mutableStateOf(false); private set
+    private var busy = false
+    /** Une nouvelle écoute se prépare : le lecteur montre déjà le titre demandé. */
+    var launching by mutableStateOf(false); private set
+    /** Ce que l'utilisateur vient de demander, affiché sans attendre la réponse de Spotify. */
+    private var wanted by mutableStateOf<Boolean?>(null)
+    private var sent: Boolean? = null
+    private var check: Job? = null
+    val playing get() = wanted ?: (playback?.playing == true)
+    /** Sortie tout juste choisie ("" pour ce téléphone), le temps que Spotify suive. */
+    var picked by mutableStateOf<String?>(null); private set
     /** Message court pour l'enfant ; le détail reste côté parent. */
     var trouble by mutableStateOf(false)
     var lastError by mutableStateOf(""); private set
@@ -97,6 +104,7 @@ class Engine(private val app: App) {
      * Rend vrai quand Spotify confirme que plus rien ne joue.
      */
     suspend fun cut(): Boolean {
+        check?.cancel(); wanted = null
         val audio = app.getSystemService(AudioManager::class.java)
         if (audio.isMusicActive) {
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
@@ -126,15 +134,20 @@ class Engine(private val app: App) {
 
     fun keepPolling() = startPolling()
 
-    suspend fun refresh() {
+    /** Rend l'état annoncé par Spotify, vrai si ça joue, ou null si on n'a rien pu lire. */
+    suspend fun refresh(): Boolean? {
         rollMeter()
-        if (store.data.tokens == null) return
+        if (store.data.tokens == null) return null
         try {
             val before = playback
-            playback = spotify.playback()
-            meter(before, playback)
-            playback?.let { remember(it) }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { note(e) }
+            val now = spotify.playback()
+            meter(before, now)
+            now?.let { remember(it) }
+            // Changée depuis Spotify ou Android : on suit la nouvelle sortie.
+            if (!busy && picked == null && now?.playing == true && now.deviceId != chosenDevice) chosenDevice = ""
+            playback = wanted?.let { now?.copy(playing = it) } ?: now
+            return now?.playing == true
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { note(e); return null }
     }
 
     /** Ajoute le temps réel écoulé quand un livre jouait au relevé précédent. */
@@ -169,41 +182,94 @@ class Engine(private val app: App) {
         lastError = e.message ?: e.javaClass.simpleName
     }
 
-    fun act(block: suspend () -> Unit) {
+    private fun act(block: suspend () -> Unit) {
         if (busy) return
+        busy = true; trouble = false
+        check?.cancel()
         scope.launch {
-            busy = true; trouble = false
-            try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { note(e); trouble = true } finally { busy = false }
+            try { block(); settle() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                note(e); trouble = true; wanted = null; picked = null
+            } finally { busy = false; launching = false }
+            confirm()
         }
+    }
+
+    /** Envoie la dernière demande : plusieurs appuis rapides finissent sur le bon état. */
+    private suspend fun settle() {
+        while (true) {
+            val w = wanted ?: return
+            if (w == sent) return
+            if (w) resume() else spotify.pause()
+            sent = w
+        }
+    }
+
+    /** Spotify met parfois quelques secondes à annoncer le nouvel état : on garde l'affichage demandé d'ici là. */
+    private fun confirm() {
+        check?.cancel()
+        check = scope.launch {
+            for (i in 1..4) {
+                delay(900)
+                if (refresh() == wanted || wanted == null) break
+            }
+            wanted = null; picked = null
+            refresh()
+        }
+    }
+
+    private fun show(play: Boolean) {
+        val t = System.currentTimeMillis()
+        wanted = play
+        playback = playback?.let { it.copy(playing = play, progressMs = it.position(t), at = t) }
     }
 
     // --- Lecture ---
 
     private suspend fun guarded(block: suspend () -> Unit) {
-        if (!allowed()) return
+        if (!allowed()) { wanted = null; return }
         GuardService.start(app)
         block()
-        delay(700)
-        refresh()
     }
 
-    fun toggle() = act {
+    fun toggle() {
+        val play = !playing
+        if (play && playback == null && store.data.last == null) return
+        if (!busy) sent = null
+        show(play)
+        act { }
+    }
+
+    private suspend fun resume() {
         val p = playback
-        if (p?.playing == true) { spotify.pause(); playback = p.copy(playing = false, progressMs = p.position(System.currentTimeMillis())) ; delay(500); refresh() }
-        else if (p != null && p.deviceId.isNotEmpty() && !bookBlocked(p)) guarded { spotify.resume() }
-        else store.data.last?.let { l -> store.data.items.firstOrNull { it.id == l.itemId }?.let { start(it, l.episodeUri) } }
+        if (p != null && p.deviceId.isNotEmpty()) {
+            if (bookBlocked(p)) { wanted = null; return }
+            try { guarded { spotify.resume() }; return } catch (e: SpotifyError) { if (e.code != 404) throw e }
+        }
+        // Plus d'appareil actif : on relance la dernière écoute.
+        val l = store.data.last
+        val item = store.data.items.firstOrNull { it.id == l?.itemId } ?: throw SpotifyError(0, "NOTHING", "Rien à reprendre.")
+        start(item, l!!.episodeUri)
     }
 
     private fun bookBlocked(p: Playback) = isBook(p) && store.data.meter.leftMs == 0L
 
-    fun skip(forward: Boolean) = act { guarded { if (forward) spotify.next() else spotify.previous() } }
+    fun skip(forward: Boolean) {
+        if (busy) return
+        playback = playback?.copy(progressMs = 0, at = System.currentTimeMillis())
+        wanted = true; sent = true
+        act { guarded { if (forward) spotify.next() else spotify.previous() } }
+    }
 
-    fun open(item: Item, episodeUri: String = "") = act { start(item, episodeUri) }
+    fun open(item: Item, episodeUri: String = "") {
+        if (busy || (item.kind == Kind.BOOK && store.data.meter.leftMs == 0L)) return
+        wanted = true; sent = true; launching = true
+        act { start(item, episodeUri) }
+    }
 
     private suspend fun start(item: Item, episodeUri: String) = guarded {
         when (item.kind) {
             Kind.BOOK -> {
-                if (store.data.meter.leftMs == 0L) return@guarded
+                if (store.data.meter.leftMs == 0L) { wanted = null; return@guarded }
                 val all = spotify.chapters(item)
                 val c = all.firstOrNull { !it.done } ?: all.firstOrNull() ?: throw SpotifyError(0, "EMPTY", "Livre sans chapitre lisible.")
                 store.setItem(item.id) { it.copy(chapter = all.indexOf(c) + 1, chapters = all.size) }
@@ -255,10 +321,14 @@ class Engine(private val app: App) {
         return found?.id ?: throw SpotifyError(0, "NO_DEVICE", "Spotify ne répond pas sur ce téléphone. Est-il connecté au compte de l'enfant ?")
     }
 
-    fun choose(d: Device?) = act {
-        val id = d?.id ?: phone(spotify.devices())?.id ?: wakePhone()
-        chosenDevice = id
-        if (playback != null) { spotify.transfer(id); delay(900); refresh() }
+    fun choose(d: Device?) {
+        if (busy) return
+        picked = d?.id ?: ""
+        act {
+            val id = d?.id ?: phone(spotify.devices())?.id ?: wakePhone()
+            chosenDevice = id
+            if (playback != null) spotify.transfer(id)
+        }
     }
 
     /** Appareil audio Bluetooth branché en ce moment, s'il y en a un. */
@@ -267,18 +337,21 @@ class Engine(private val app: App) {
         .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) }
         ?.productName?.toString()
 
-    /** Ouvre le sélecteur de sortie d'Android ; à défaut, les réglages Bluetooth. */
-    fun openBluetooth(activity: Activity) {
-        if (BluetoothAdapter.getDefaultAdapter()?.isEnabled == true) {
-            if (Build.VERSION.SDK_INT >= 34 && MediaRouter2.getInstance(activity).showSystemOutputSwitcher()) return
-            if (Build.VERSION.SDK_INT == 30) {
-                val panel = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
-                    .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", "com.spotify.music")
-                if (runCatching { activity.startActivity(panel) }.isSuccess) return
-            }
-        }
-        activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    /**
+     * Ouvre le sélecteur de sortie d'Android pour la lecture de Spotify. Lui voit les Google Cast,
+     * que l'API Web ne donne pas tant qu'ils ne jouent pas. Rend faux si ce téléphone n'en a pas.
+     */
+    fun openOutputs(activity: Activity): Boolean {
+        val spotify = "com.spotify.music"
+        val dialog = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").setPackage("com.android.systemui").putExtra("package_name", spotify)
+        if (app.packageManager.queryBroadcastReceivers(dialog, 0).isNotEmpty()) { activity.sendBroadcast(dialog); return true }
+        val panel = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").putExtra("com.android.settings.panel.extra.PACKAGE_NAME", spotify)
+        return runCatching { activity.startActivity(panel) }.isSuccess
     }
+
+    fun openSpotify(activity: Activity) { app.packageManager.getLaunchIntentForPackage("com.spotify.music")?.let { activity.startActivity(it) } }
+
+    fun openBluetooth(activity: Activity) = activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
 
     // --- Épisodes ---
 

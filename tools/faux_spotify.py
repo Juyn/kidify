@@ -1,4 +1,4 @@
-"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port]
+"""Faux serveur Spotify pour essayer l'app sans compte : python3 tools/faux_spotify.py [port] [retard]
 
 Lancer ensuite la version debug avec : adb shell am start -n fr.monposte/.MainActivity --es fake http://10.0.2.2:8099
 Les séries, livres et playlists sont inventés. Les commandes reçues sont écrites dans la console.
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
+LAG = float(sys.argv[2]) if len(sys.argv) > 2 else 0  # secondes de retard sur les commandes de lecture
 IMG = f"http://10.0.2.2:{PORT}/img/"
 PHONE = {"id": "phone", "name": "sdk_gphone_x86_64", "type": "Smartphone", "is_active": False, "is_restricted": False}
 SPEAKER = {"id": "salon", "name": "Enceinte du salon", "type": "Speaker", "is_active": False, "is_restricted": False}
@@ -66,6 +67,7 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path.strip("/").split("/")
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         if self.command != "GET": print(time.strftime("%H:%M:%S"), self.command, self.path, body[:200], flush=True)
+        if self.command == "PUT": time.sleep(LAG)
         if p[0] == "img": return self.out(png(p[1]), kind="image/png")
         if p[0] == "authorize":
             self.send_response(302); self.send_header("Location", f"{q['redirect_uri']}?code=abc&state={q['state']}"); self.end_headers(); return
