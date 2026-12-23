@@ -469,7 +469,7 @@ class GuardService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("guard", "Écoute et horaires", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, "guard").setSmallIcon(R.drawable.ic_note).setContentTitle("Mon Poste")
+        val n = Notification.Builder(this, "guard").setSmallIcon(R.drawable.ic_note).setContentTitle("Kidify")
             .setContentText(if (engine.allowed()) "Écoute en cours" else "La musique dort").setContentIntent(open).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
         running = true

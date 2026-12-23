@@ -291,7 +291,7 @@ private fun ColumnScope.Add(nav: Nav, link: String?) {
         }
         item {
             if (msg.isNotEmpty()) T(msg, color = C.Grey, modifier = Modifier.padding(4.dp, 12.dp))
-            if (res.isEmpty()) Card(Modifier.padding(top = 8.dp), 16.dp, 3.dp) { T("Depuis l’appli Spotify", bold = true); T("Touchez Partager sur une série, un album ou un livre, puis choisissez Mon Poste.", 16, C.Grey) }
+            if (res.isEmpty()) Card(Modifier.padding(top = 8.dp), 16.dp, 3.dp) { T("Depuis l’appli Spotify", bold = true); T("Touchez Partager sur une série, un album ou un livre, puis choisissez Kidify.", 16, C.Grey) }
         }
     }
 }
